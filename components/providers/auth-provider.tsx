@@ -1,8 +1,13 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { ApiError, api } from "@/lib/api";
+import { ApiError, api, clearToken, getToken, setToken } from "@/lib/api";
 import type { ApiResource, User } from "@/types";
+
+type LoginResponse = {
+  token: string;
+  user: Pick<User, "id" | "name" | "email" | "school_id" | "roles">;
+};
 
 type AuthContextValue = {
   user: User | null;
@@ -16,13 +21,16 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  // No stored token means there's nothing to authenticate with, so skip
+  // straight to "logged out" instead of a loading state nothing will resolve.
+  const [loading, setLoading] = useState(() => !!getToken());
 
   const refresh = useCallback(async () => {
     try {
       const { data } = await api.get<ApiResource<User>>("/api/user");
       setUser(data);
     } catch {
+      clearToken();
       setUser(null);
     } finally {
       setLoading(false);
@@ -30,8 +38,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // Inlined (rather than calling refresh()) so every setState here is
-    // provably inside a promise callback, not synchronous in the effect body.
+    if (!getToken()) return;
+
     let ignore = false;
 
     api
@@ -40,7 +48,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!ignore) setUser(res.data);
       })
       .catch(() => {
-        if (!ignore) setUser(null);
+        if (!ignore) {
+          clearToken();
+          setUser(null);
+        }
       })
       .finally(() => {
         if (!ignore) setLoading(false);
@@ -52,7 +63,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
-    await api.post("/api/login", { email, password });
+    const response = await api.post<LoginResponse>("/api/login", { email, password });
+    setToken(response.token);
     await refresh();
   }, [refresh]);
 
@@ -64,6 +76,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // still want to clear local state and send the user to /login.
       if (!(error instanceof ApiError) || error.status !== 401) throw error;
     } finally {
+      clearToken();
       setUser(null);
     }
   }, []);

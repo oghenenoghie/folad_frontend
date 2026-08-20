@@ -1,12 +1,29 @@
 /**
- * Client-side fetch wrapper for the Folad API (Laravel + Sanctum SPA cookie
- * auth). Cookie-based auth is inherently browser-scoped, so every call here
- * runs client-side with credentials: "include" against the API's own origin
- * — see components/providers/auth-provider.tsx for the one place per page
- * load this gets orchestrated.
+ * Client-side fetch wrapper for the Folad API (Laravel + Sanctum bearer
+ * tokens). The token is issued on login and stored in localStorage, then
+ * attached as an Authorization header on every request — see
+ * components/providers/auth-provider.tsx for the one place per page load
+ * this gets orchestrated.
  */
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+
+const TOKEN_STORAGE_KEY = "folad_token";
+
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+}
+
+export function setToken(token: string): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+}
+
+export function clearToken(): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+}
 
 export class ApiError extends Error {
   status: number;
@@ -27,35 +44,15 @@ export class ApiError extends Error {
   }
 }
 
-function readCookie(name: string): string | null {
-  if (typeof document === "undefined") return null;
-  const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
-  return match ? decodeURIComponent(match[1]) : null;
-}
-
-/** Sanctum requires a fresh CSRF cookie before any state-changing request. */
-async function ensureCsrfCookie(): Promise<void> {
-  if (readCookie("XSRF-TOKEN")) return;
-
-  await fetch(`${API_URL}/sanctum/csrf-cookie`, { credentials: "include" });
-}
-
 export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const method = (options.method ?? "GET").toUpperCase();
-
-  if (method !== "GET" && method !== "HEAD") {
-    await ensureCsrfCookie();
-  }
-
-  const xsrfToken = readCookie("XSRF-TOKEN");
+  const token = getToken();
 
   const response = await fetch(`${API_URL}${path}`, {
     ...options,
-    credentials: "include",
     headers: {
       Accept: "application/json",
       ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...(xsrfToken ? { "X-XSRF-TOKEN": xsrfToken } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...options.headers,
     },
   });
